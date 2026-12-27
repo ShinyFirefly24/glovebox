@@ -60,7 +60,7 @@ function read(store, method, arg) {
 const state = {
   vehicles: [], services: [], fuel: [],
   vehicleId: pref.get('vehicle'),
-  tab: 'service', searchOpen: false, query: '',
+  tab: pref.get('tab') === 'fuel' ? 'fuel' : 'service', searchOpen: false, query: '',
   order: pref.get('order') === 'oldest' ? 'oldest' : 'newest'
 };
 async function load() {
@@ -193,12 +193,12 @@ function render() {
 
 function renderService() {
   const any = mine(state.services).length;
-  main.innerHTML = `<div class="bar"><h1>Service</h1>
+  main.innerHTML = `<div class="top"><div class="bar"><h1>Service</h1>
       ${any ? `<button type="button" class="icon-button" id="searchToggle" aria-expanded="${state.searchOpen}" aria-controls="searchBox" aria-label="Search services">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>` : ''}
-      <button type="button" class="primary" data-act="add-service">Add service</button></div>
+      <button type="button" class="primary add" data-act="add-service">Add service</button></div>
     ${any ? `<div class="search${state.searchOpen ? ' open' : ''}" id="searchBox"><div>
-      <input id="searchInput" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search services" placeholder="Try oil change" value="${esc(state.query)}"></div></div>` : ''}
+      <input id="searchInput" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search services" placeholder="Try oil change" value="${esc(state.query)}"></div></div>` : ''}</div>
     <div id="serviceList"></div>`;
   renderServiceList();
 }
@@ -256,7 +256,7 @@ function renderFuel() {
       <span><span class="what">${miles(f.odo)} mi</span><br>
         <span class="more">${f.gallons} gal${f.total != null ? ` for ${money(f.total)}` : ''}${f.full ? '' : ', part fill'}</span></span>
       <span class="cost">${f.mpg ? `${f.mpg.toFixed(1)} mpg` : ''}</span></button></li>`).join('');
-  main.innerHTML = `<div class="bar"><h1>Fuel</h1><button type="button" class="primary" data-act="add-fuel">Add fill-up</button></div>
+  main.innerHTML = `<div class="bar"><h1>Fuel</h1><button type="button" class="primary add" data-act="add-fuel">Add fill-up</button></div>
     ${!list.length ? `<div class="empty"><h2>No fill-ups yet</h2><p>Next time you fill the tank, enter the odometer, gallons and price. Mileage shows up from your second full tank on.</p></div>` : `
       ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
       ${tanks.length > 1 ? `<div class="chart" id="chart"></div>` : `<p class="under">${tanks.length ? 'One more full tank starts your mileage chart.' : 'Mileage shows up after your next full tank.'}</p>`}
@@ -364,6 +364,7 @@ function openForm(dialogId, title, editing) {
   form.querySelector('h2').textContent = title;
   form.querySelector('[data-delete]').hidden = !editing;
   dialog.showModal();
+  if (editing) form.querySelector('h2').focus(); // no keyboard until a field is tapped
   dialog.scrollTop = 0;
   form.dataset.clean = snapshot(form);
 }
@@ -376,6 +377,33 @@ document.querySelectorAll('dialog:not(.viewer)').forEach(d => {
   d.querySelector('[data-cancel]').addEventListener('click', () => askToClose(d));
 });
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => { if (d.contains($('toast'))) document.body.append($('toast')); }));
+
+/* On phones the keyboard covers the page, so open forms shrink to the space above it. */
+const phone = matchMedia('(max-width: 859px)');
+if (window.visualViewport) {
+  const vv = visualViewport, root = document.documentElement.style;
+  const fit = () => {
+    if (vv.scale > 1.05) return; // pinch zoom, not the keyboard
+    root.setProperty('--view-height', `${vv.height}px`);
+    root.setProperty('--view-top', `${vv.offsetTop}px`);
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  fit();
+}
+/* The keyboard's Next key moves through the form instead of saving it half done. */
+document.querySelectorAll('.sheet').forEach(form => {
+  const steps = [...form.querySelectorAll('input[name]:not([type=checkbox]):not([type=date]), textarea')];
+  steps.forEach((field, i) => {
+    if (field.tagName === 'TEXTAREA') return;
+    field.enterKeyHint = steps[i + 1] ? 'next' : 'done';
+    field.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || !phone.matches) return;
+      e.preventDefault();
+      if (steps[i + 1]) steps[i + 1].focus(); else field.blur();
+    });
+  });
+});
 
 /* ---------- Service form ---------- */
 
@@ -762,7 +790,7 @@ main.addEventListener('change', e => {
   if (e.target.name === 'theme') { pref.set('theme', e.target.value); applyTheme(); }
   if (e.target.id === 'importInput') { const file = e.target.files[0]; e.target.value = ''; if (file) importBackup(file); }
 });
-function go(tab) { state.tab = tab; render(); scrollTo(0, 0); }
+function go(tab) { state.tab = tab; pref.set('tab', tab); render(); scrollTo(0, 0); }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.tab); });
 $('carButton').onclick = () => state.vehicles.length ? go('settings') : openVehicle();
 
