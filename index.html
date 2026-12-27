@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Glovebox</title>
+<meta name="description" content="Service records and fuel mileage for your vehicles.">
+<meta name="theme-color" content="#0d4a59">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Glovebox">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+  // Set the theme before anything is drawn, so dark mode never flashes white.
+  try { var t = localStorage.getItem('glovebox.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="app">
+  <header class="dash">
+    <div class="dash-inner">
+      <button class="car" id="carButton" type="button" aria-label="Change vehicle">
+        <span class="car-name" id="carName">Glovebox</span>
+        <span class="car-sub" id="carSub"></span>
+      </button>
+      <div class="odo" id="odo" role="img" aria-label="Odometer"></div>
+      <button class="vin" id="vinButton" type="button" hidden>
+        <span class="vin-text" id="vinText"></span>
+        <span class="vin-action" id="vinAction">Copy VIN</span>
+      </button>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" data-tab="service">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.2a4.6 4.6 0 0 1 5.6-1.1l-2.9 2.9 1.8 1.8 2.9-2.9a4.6 4.6 0 0 1-6.2 5.8l-7.6 7.6a2 2 0 0 1-2.9-2.9l7.6-7.6a4.6 4.6 0 0 1 1.7-3.6z"/></svg>
+      Service</button>
+    <button type="button" data-tab="fuel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M7 7h4v4H7zM14 12h1.5a1.5 1.5 0 0 1 1.5 1.5V17a1.7 1.7 0 0 0 3.4 0V8.5L17 5"/></svg>
+      Fuel</button>
+    <button type="button" data-tab="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
+      Settings</button>
+  </nav>
+
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<!-- Service form -->
+<dialog id="serviceDialog" aria-labelledby="serviceTitle">
+  <form id="serviceForm" class="sheet" novalidate>
+    <h2 id="serviceTitle">Add service</h2>
+    <label>What was done
+      <input name="service" list="serviceNames" autocomplete="off" autocapitalize="sentences" enterkeyhint="next">
+    </label>
+    <p class="error" data-error="service"></p>
+    <div class="pair">
+      <div class="field">
+        <label for="serviceDate">When</label>
+        <input id="serviceDate" name="date" type="date">
+        <div class="mini">
+          <button type="button" id="dateToday">Today</button>
+          <button type="button" id="dateClear">No date</button>
+        </div>
+      </div>
+      <label>Odometer (optional)
+        <input name="odo" inputmode="numeric" autocomplete="off">
+      </label>
+    </div>
+    <p class="error" data-error="odo"></p>
+    <label>Where, or who did it
+      <input name="place" list="placeNames" autocomplete="off" autocapitalize="words">
+    </label>
+    <label>Cost
+      <span class="money"><span aria-hidden="true">$</span><input name="cost" inputmode="decimal" autocomplete="off"></span>
+    </label>
+    <p class="error" data-error="cost"></p>
+    <label>Notes
+      <textarea name="notes" rows="3" autocapitalize="sentences"></textarea>
+    </label>
+    <div class="field">
+      <span class="label">Receipts</span>
+      <div class="photos" id="formPhotos"></div>
+      <div class="mini">
+        <button type="button" id="takePhoto">Take photo</button>
+        <button type="button" id="choosePhoto">Choose photos</button>
+      </div>
+      <p class="error" data-error="photos"></p>
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+      <input type="file" id="photoInput" accept="image/*" multiple hidden>
+    </div>
+    <footer>
+      <button type="button" class="danger" data-delete hidden>Delete</button>
+      <span class="gap"></span>
+      <button type="button" class="plain" data-cancel>Cancel</button>
+      <button type="submit" class="primary">Save service</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Fuel form -->
+<dialog id="fuelDialog" aria-labelledby="fuelTitle">
+  <form id="fuelForm" class="sheet" novalidate>
+    <h2 id="fuelTitle">Add fill-up</h2>
+    <div class="pair">
+      <label>Odometer
+        <input name="odo" inputmode="numeric" autocomplete="off">
+      </label>
+      <label>Gallons
+        <input name="gallons" inputmode="decimal" autocomplete="off">
+      </label>
+    </div>
+    <p class="error" data-error="odo"></p>
+    <p class="error" data-error="gallons"></p>
+    <div class="pair">
+      <label>Price per gallon
+        <span class="money"><span aria-hidden="true">$</span><input name="ppg" inputmode="decimal" autocomplete="off"></span>
+      </label>
+      <label>Total paid
+        <span class="money"><span aria-hidden="true">$</span><input name="total" inputmode="decimal" autocomplete="off"></span>
+      </label>
+    </div>
+    <p class="hint">Enter either price and the other fills itself in.</p>
+    <p class="error" data-error="price"></p>
+    <label>Date
+      <input name="date" type="date">
+    </label>
+    <p class="error" data-error="date"></p>
+    <label class="check"><input type="checkbox" name="full" checked> <span>Filled the tank</span></label>
+    <label class="check"><input type="checkbox" name="missed"> <span>I missed logging a fill-up before this one</span></label>
+    <p class="preview" id="fuelPreview" aria-live="polite"></p>
+    <footer>
+      <button type="button" class="danger" data-delete hidden>Delete</button>
+      <span class="gap"></span>
+      <button type="button" class="plain" data-cancel>Cancel</button>
+      <button type="submit" class="primary">Save fill-up</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Vehicle form -->
+<dialog id="vehicleDialog" aria-labelledby="vehicleTitle">
+  <form id="vehicleForm" class="sheet" novalidate>
+    <h2 id="vehicleTitle">Add vehicle</h2>
+    <label>Name
+      <input name="name" autocomplete="off" autocapitalize="words" placeholder="What you call it">
+    </label>
+    <p class="error" data-error="name"></p>
+    <div class="trio">
+      <label>Year <input name="year" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>Make <input name="make" autocomplete="off" autocapitalize="words"></label>
+      <label>Model <input name="model" autocomplete="off" autocapitalize="words"></label>
+    </div>
+    <label>VIN
+      <input name="vin" class="vin-input" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+    </label>
+    <p class="hint" id="vinHint" aria-live="polite"></p>
+    <footer>
+      <button type="button" class="danger" data-delete hidden>Delete</button>
+      <span class="gap"></span>
+      <button type="button" class="plain" data-cancel>Cancel</button>
+      <button type="submit" class="primary">Save vehicle</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Receipt viewer -->
+<dialog id="viewer" class="viewer" aria-label="Receipt photo">
+  <div class="viewer-bar">
+    <button type="button" id="viewerPrev">Previous</button>
+    <span id="viewerCount"></span>
+    <button type="button" id="viewerNext">Next</button>
+    <span class="gap"></span>
+    <button type="button" id="viewerClose">Close</button>
+  </div>
+  <div class="viewer-stage"><img id="viewerImg" alt="Receipt"></div>
+</dialog>
+
+<!-- Webcam, for computers -->
+<dialog id="webcam" class="viewer" aria-label="Take a photo">
+  <div class="viewer-stage"><video id="webcamVideo" autoplay playsinline muted></video></div>
+  <div class="viewer-bar">
+    <button type="button" id="webcamCancel">Cancel</button>
+    <span class="gap"></span>
+    <button type="button" id="webcamSnap">Take photo</button>
+  </div>
+</dialog>
+
+<datalist id="serviceNames"></datalist>
+<datalist id="placeNames"></datalist>
+
+<div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastUndo" hidden>Undo</button></div>
+
+<script src="app.js"></script>
+</body>
+</html>
