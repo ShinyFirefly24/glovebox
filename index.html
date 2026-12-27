@@ -29,10 +29,6 @@
         <span class="car-sub" id="carSub"></span>
       </button>
       <div class="odo" id="odo" role="img" aria-label="Odometer"></div>
-      <button class="vin" id="vinButton" type="button" hidden>
-        <span class="vin-text" id="vinText"></span>
-        <span class="vin-action" id="vinAction">Copy VIN</span>
-      </button>
     </div>
   </header>
 
@@ -54,7 +50,7 @@
 <!-- Service form -->
 <dialog id="serviceDialog" aria-labelledby="serviceTitle">
   <form id="serviceForm" class="sheet" novalidate>
-    <h2 id="serviceTitle">Add service</h2>
+    <h2 id="serviceTitle" tabindex="-1">Add service</h2>
     <label>What was done
       <input name="service" list="serviceNames" autocomplete="off" autocapitalize="sentences" enterkeyhint="next">
     </label>
@@ -68,7 +64,7 @@
           <button type="button" id="dateClear">No date</button>
         </div>
       </div>
-      <label>Odometer (optional)
+      <label>Odometer
         <input name="odo" inputmode="numeric" autocomplete="off">
       </label>
     </div>
@@ -94,8 +90,8 @@
       <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
       <input type="file" id="photoInput" accept="image/*" multiple hidden>
     </div>
+    <button type="button" class="danger" data-delete hidden>Delete</button>
     <footer>
-      <button type="button" class="danger" data-delete hidden>Delete</button>
       <span class="gap"></span>
       <button type="button" class="plain" data-cancel>Cancel</button>
       <button type="submit" class="primary">Save service</button>
@@ -106,7 +102,7 @@
 <!-- Fuel form -->
 <dialog id="fuelDialog" aria-labelledby="fuelTitle">
   <form id="fuelForm" class="sheet" novalidate>
-    <h2 id="fuelTitle">Add fill-up</h2>
+    <h2 id="fuelTitle" tabindex="-1">Add fill-up</h2>
     <div class="pair">
       <label>Odometer
         <input name="odo" inputmode="numeric" autocomplete="off">
@@ -127,15 +123,15 @@
     </div>
     <p class="hint">Enter either price and the other fills itself in.</p>
     <p class="error" data-error="price"></p>
+    <p class="preview" id="fuelPreview" aria-live="polite"></p>
     <label>Date
       <input name="date" type="date">
     </label>
     <p class="error" data-error="date"></p>
     <label class="check"><input type="checkbox" name="full" checked> <span>Filled the tank</span></label>
     <label class="check"><input type="checkbox" name="missed"> <span>I missed logging a fill-up before this one</span></label>
-    <p class="preview" id="fuelPreview" aria-live="polite"></p>
+    <button type="button" class="danger" data-delete hidden>Delete</button>
     <footer>
-      <button type="button" class="danger" data-delete hidden>Delete</button>
       <span class="gap"></span>
       <button type="button" class="plain" data-cancel>Cancel</button>
       <button type="submit" class="primary">Save fill-up</button>
@@ -146,7 +142,7 @@
 <!-- Vehicle form -->
 <dialog id="vehicleDialog" aria-labelledby="vehicleTitle">
   <form id="vehicleForm" class="sheet" novalidate>
-    <h2 id="vehicleTitle">Add vehicle</h2>
+    <h2 id="vehicleTitle" tabindex="-1">Add vehicle</h2>
     <label>Name
       <input name="name" autocomplete="off" autocapitalize="words" placeholder="What you call it">
     </label>
@@ -160,11 +156,35 @@
       <input name="vin" class="vin-input" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
     </label>
     <p class="hint" id="vinHint" aria-live="polite"></p>
+    <label>License plate
+      <input name="plate" class="vin-input" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+    </label>
+    <label>Insurance policy number
+      <input name="policy" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+    </label>
+    <button type="button" class="danger" data-delete hidden>Delete</button>
     <footer>
-      <button type="button" class="danger" data-delete hidden>Delete</button>
       <span class="gap"></span>
       <button type="button" class="plain" data-cancel>Cancel</button>
       <button type="submit" class="primary">Save vehicle</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Driver's license form -->
+<dialog id="licenseDialog" aria-labelledby="licenseTitle">
+  <form id="licenseForm" class="sheet" novalidate>
+    <h2 id="licenseTitle" tabindex="-1">Driver's license</h2>
+    <label>License number
+      <input name="license" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+    </label>
+    <p class="hint">Saved only on this device. It stays the same whichever vehicle you pick.</p>
+    <p class="error" data-error="license"></p>
+    <button type="button" class="danger" data-delete hidden>Delete</button>
+    <footer>
+      <span class="gap"></span>
+      <button type="button" class="plain" data-cancel>Cancel</button>
+      <button type="submit" class="primary">Save number</button>
     </footer>
   </form>
 </dialog>
