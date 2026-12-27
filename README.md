@@ -1,6 +1,6 @@
 # Glovebox
 
-Service records, receipts and gas mileage for your vehicles.
+Service records, project checklists, disassembly photos and gas mileage for your vehicles.
 
 ## Put it on GitHub
 
@@ -12,7 +12,7 @@ Service records, receipts and gas mileage for your vehicles.
 
 ## Update it
 
-Upload only the files that changed, with the same names. GitHub replaces the old ones. Close and reopen the app to see the change. Updating never touches your records.
+Upload only the files that changed, with the same names. When `index.html`, `styles.css` and `app.js` all change, upload them together. GitHub replaces the old ones. Close and reopen the app to see the change. Updating never touches your records.
 
 | File | What it controls |
 | --- | --- |
@@ -26,6 +26,6 @@ Upload only the files that changed, with the same names. GitHub replaces the old
 
 ## Your records
 
-Records and photos are stored in the browser on the device you enter them on. They are never sent to GitHub, so a public repository does not expose your VIN or receipts. Devices do not sync by themselves: use **Settings**, then **Save backup** and **Restore backup**, to copy records between them.
+Records and photos are stored in the browser on the device you enter them on. They are never sent to GitHub, so a public repository does not expose your VIN or photos. Devices do not sync by themselves: use **Settings**, then **Save backup** and **Restore backup**, to copy records between them.
 
 On an iPhone, add the app to the Home Screen before you start entering records. The Home Screen app and Safari keep separate storage.

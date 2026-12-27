@@ -8,6 +8,14 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 const main = $('main');
 
+/* The page, styles and code have to be from the same update. If they aren't, say so
+   instead of leaving buttons that do nothing. Raise all three numbers together. */
+const BUILD = '4';
+if (document.documentElement.dataset.build !== BUILD || getComputedStyle(document.documentElement).getPropertyValue('--build').trim() !== BUILD) {
+  main.innerHTML = `<div class="empty"><h2>This update is only partly here</h2><p>Close the app and open it again in a couple of minutes. If you still see this, upload index.html, styles.css and app.js to GitHub together. Your records are safe.</p></div>`;
+  return;
+}
+
 /* ---------- Small helpers ---------- */
 
 const pref = {
@@ -60,7 +68,7 @@ function read(store, method, arg) {
 const state = {
   vehicles: [], services: [], fuel: [],
   vehicleId: pref.get('vehicle'),
-  tab: pref.get('tab') === 'fuel' ? 'fuel' : 'service', searchOpen: false, query: '',
+  openId: null, listScroll: 0, showNumbers: false, tab: pref.get('tab') === 'fuel' ? 'fuel' : 'service', searchOpen: false, query: '',
   order: pref.get('order') === 'oldest' ? 'oldest' : 'newest'
 };
 async function load() {
@@ -83,6 +91,18 @@ async function commit(work, message, undo) {
   if (message) toast(message, undo);
   return true;
 }
+/* Saves a service that was just changed in place, without redrawing the page, so quick
+   taps on a checklist never wait on each other and the keyboard stays open. */
+async function saveService(s, also) {
+  s.updatedAt = Date.now();
+  try { await change(store => { also?.(store); store('services').put(s); }); return true; }
+  catch (e) {
+    await load(); render();
+    toast(e?.name === 'QuotaExceededError' ? 'Not saved. This device is out of storage space.' : 'Not saved. The browser blocked storage.');
+    return false;
+  }
+}
+const allPhotos = s => [...(s.photos || []), ...(s.steps || []).flatMap(t => t.photos || [])];
 
 /* ---------- Order of services ---------- */
 
@@ -126,7 +146,8 @@ function wordMatches(q, w) {
   if (Math.abs(q.length - w.length) <= allowed && slips(q, w) <= allowed) return true;
   return q.length >= 5 && w.length > q.length && slips(q, w.slice(0, q.length)) <= 1;                 // still typing
 }
-const searchText = s => [s.service, s.place, s.notes, s.date ? longDate(s.date) : '', s.cost != null ? s.cost.toFixed(2) : '', s.odo ?? ''].join(' \n ');
+const searchText = s => [s.service, s.place, s.notes, s.date ? longDate(s.date) : '', s.cost != null ? s.cost.toFixed(2) : '', s.odo ?? '',
+  ...(s.checklist || []).map(c => c.text), ...(s.steps || []).map(t => t.note)].join(' \n ');
 function serviceMatches(s, query) {
   const q = wordsOf(query);
   if (!q.length) return true;
@@ -185,8 +206,9 @@ function render() {
   document.querySelectorAll('.tabs button').forEach(b => b.dataset.tab === state.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (state.tab === 'settings') renderSettings();
   else if (!vehicle()) main.innerHTML = `<div class="empty"><h2>Add your first vehicle</h2>
-    <p>Then you can log its services, keep receipts and track its gas mileage.</p>
+    <p>Then you can log its services, keep photos and track its gas mileage.</p>
     <button type="button" class="primary" data-act="add-vehicle">Add vehicle</button></div>`;
+  else if (state.tab === 'service' && openService()) renderProject(openService());
   else if (state.tab === 'service') renderService();
   else renderFuel();
 }
@@ -225,17 +247,98 @@ function renderServiceList() {
     const head = y !== year ? `<li class="year">${y}</li>` : '';
     year = y;
     const place = [s.place && highlight(s.place, query), s.odo != null && `${miles(s.odo)} mi`].filter(Boolean).join(', ');
-    return `${head}<li class="entry"><button type="button" class="entry-main" data-service="${esc(s.id)}">
+    const work = [s.checklist?.length && `${s.checklist.filter(c => c.done).length} of ${s.checklist.length} checked off`,
+      s.steps?.length && `${s.steps.length} disassembly ${s.steps.length === 1 ? 'step' : 'steps'}`].filter(Boolean).join(', ');
+    // When the match is in a checklist or step, show the line it came from.
+    const hit = query && [...(s.checklist || []).map(c => c.text), ...(s.steps || []).map(t => t.note)].map(t => highlight(t, query)).find(t => t.includes('<mark>'));
+    return `${head}<li class="entry"><button type="button" class="entry-main" data-open="${esc(s.id)}">
       <span class="when">${s.date ? shortDate(s.date) : 'No date'}</span>
       <span class="what">${highlight(s.service, query)}</span>
       <span class="cost">${s.cost != null ? money(s.cost) : ''}</span>
-      ${place || s.notes ? `<span class="more">${place ? `<span>${place}</span>` : ''}${s.notes ? `<span class="notes">${highlight(s.notes, query)}</span>` : ''}</span>` : ''}
-      </button>${s.photos?.length ? `<div class="thumbs">${s.photos.map((p, i) => `<button type="button" class="thumb" data-photo="${i}" data-of="${esc(s.id)}" aria-label="View receipt ${i + 1} for ${esc(s.service)}"><img src="${esc(p.thumb)}" alt=""></button>`).join('')}</div>` : ''}</li>`;
+      ${place || s.notes || work || hit ? `<span class="more">${place ? `<span>${place}</span>` : ''}${s.notes ? `<span class="notes">${highlight(s.notes, query)}</span>` : ''}${work ? `<span class="work">${work}</span>` : ''}${hit ? `<span class="notes">${hit}</span>` : ''}</span>` : ''}
+      </button>${s.photos?.length ? `<div class="thumbs">${s.photos.map((p, i) => `<button type="button" class="thumb" data-photo="${i}" data-of="${esc(s.id)}" aria-label="View photo ${i + 1} for ${esc(s.service)}"><img src="${esc(p.thumb)}" alt=""></button>`).join('')}</div>` : ''}</li>`;
   }).join('');
   const count = `${found.length} ${query ? (found.length === 1 ? 'match' : 'matches') : (found.length === 1 ? 'service' : 'services')}, ${money(spent)}`;
   box.innerHTML = `<div class="under"><span aria-live="polite">${count}${last ? `. Last done ${longDate(last.date)}` : ''}</span>
     <button type="button" class="text-button" data-act="order">${state.order === 'newest' ? 'Newest first' : 'Oldest first'}</button></div>
     <ol class="log">${rows}</ol>`;
+}
+
+/* ---------- One service, opened ---------- */
+
+const openService = () => state.openId && state.services.find(s => s.id === state.openId);
+const thumbs = (s, photos, step = '') => photos?.length ? `<div class="shots">${photos.map((p, i) => `<button type="button" class="thumb" data-photo="${i}" data-of="${esc(s.id)}" data-step="${esc(step)}" aria-label="View photo ${i + 1}"><img src="${esc(p.thumb)}" alt=""></button>`).join('')}</div>` : '';
+
+function renderProject(s) {
+  const facts = [['When', s.date ? longDate(s.date) : 'No date'], ['Where or who', s.place], ['Cost', s.cost != null && money(s.cost)], ['Odometer', s.odo != null && `${miles(s.odo)} mi`]].filter(f => f[1]);
+  main.innerHTML = `<div class="project"><div class="top"><div class="bar">
+      <button type="button" class="text-button back" data-act="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>All services</button>
+      <span class="gap"></span><button type="button" class="text-button" data-act="edit-service">Edit details</button></div></div>
+    <h1>${esc(s.service)}</h1>
+    <dl class="details">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    ${s.notes ? `<p class="full-notes">${esc(s.notes)}</p>` : ''}
+    <section><h2>Checklist <span id="checkCount"></span></h2>
+      <ul class="checklist" id="checklist"></ul>
+      <form class="add-check" id="checkForm"><input id="checkInput" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" aria-label="New checklist item" placeholder="Add an item"><button type="submit" class="plain">Add</button></form></section>
+    <section><h2>Disassembly</h2>
+      ${s.steps?.length ? `<ol class="steps">${s.steps.map((t, i) => `<li><div class="step-head"><h3>Step ${i + 1}</h3><button type="button" class="text-button" data-edit-step="${esc(t.id)}" aria-label="Edit step ${i + 1}">Edit</button></div>
+        ${thumbs(s, t.photos, t.id)}${t.note ? `<p>${esc(t.note)}</p>` : ''}</li>`).join('')}</ol>`
+      : '<p class="blurb">Photograph each part as it comes off, with a note if you need one. The steps stay in order for putting it back together.</p>'}
+      <button type="button" class="primary wide" data-act="add-step">Add disassembly step</button></section>
+    <section id="projectPhotos" data-id="${esc(s.id)}"><h2>Photos</h2>${thumbs(s, s.photos)}
+      <div class="mini"><button type="button" data-take>Take photo</button><button type="button" data-choose>Choose photos</button></div>
+      <p class="error" data-error="photos"></p>
+      <input type="file" data-camera accept="image/*" capture="environment" hidden><input type="file" data-library accept="image/*" multiple hidden></section></div>`;
+  renderChecklist(s);
+}
+function renderChecklist(s) {
+  const list = s.checklist || [];
+  $('checklist').innerHTML = list.map(c => `<li><label><input type="checkbox" data-check="${esc(c.id)}" ${c.done ? 'checked' : ''}><span>${esc(c.text)}</span></label>
+    <button type="button" class="drop" data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.text)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></li>`).join('');
+  countChecks(s);
+}
+function countChecks(s) {
+  const list = s.checklist || [], done = list.filter(c => c.done).length;
+  $('checkCount').textContent = !list.length ? '' : done === list.length ? 'all done' : `${done} of ${list.length} done`;
+}
+function openProject(id) {
+  state.listScroll = scrollY;
+  state.openId = id;
+  history.pushState({ project: id }, '');
+  render(); scrollTo(0, 0); main.focus({ preventScroll: true });
+}
+/* The phone's own back button or swipe closes the page too. */
+history.scrollRestoration = 'manual';
+if (history.state) history.replaceState(null, '');
+addEventListener('popstate', e => {
+  const id = e.state?.project;
+  if (!id && !state.openId) return;
+  state.openId = id && state.services.some(s => s.id === id) ? id : null;
+  if (state.openId) state.tab = 'service';
+  render();
+  scrollTo(0, state.openId ? 0 : state.listScroll);
+});
+main.addEventListener('submit', e => {
+  if (e.target.id !== 'checkForm') return;
+  e.preventDefault();
+  const s = openService(), input = $('checkInput'), text = input.value.trim();
+  input.focus();
+  if (!text) return;
+  (s.checklist ||= []).push({ id: newId(), text, done: false });
+  input.value = '';
+  renderChecklist(s);
+  saveService(s);
+});
+function dropCheck(id) {
+  const s = openService(), at = s.checklist.findIndex(c => c.id === id), [item] = s.checklist.splice(at, 1);
+  renderChecklist(s); saveService(s);
+  toast('Item removed', () => {
+    const now = state.services.find(x => x.id === s.id);
+    if (!now) return;
+    (now.checklist ||= []).splice(at, 0, item);
+    if (openService() === now) renderChecklist(now);
+    saveService(now);
+  });
 }
 
 function renderFuel() {
@@ -313,9 +416,10 @@ function renderSettings() {
   const v = vehicle(), license = pref.get('license') || '';
   const row = (key, label, shown, extra = '') => `<div class="number"><div><small>${label}</small>${shown ? `<b>${esc(shown)}</b>` : 'Not added'}</div>${shown ? extra : ''}
     ${shown ? `<button type="button" class="plain" data-copy="${key}" aria-label="Copy ${label}">Copy</button>` : `<button type="button" class="text-button" data-act="${key === 'license' ? 'license' : 'edit-vehicle'}" aria-label="Add ${label}">Add</button>`}</div>`;
-  main.innerHTML = `<div class="settings"><section><h2>Quick copy</h2>
+  main.innerHTML = `<div class="settings"><section>${state.showNumbers ? '<h2>Quick copy</h2>' : ''}<div id="numbers" ${state.showNumbers ? '' : 'hidden'}>${!state.showNumbers ? '' : `
       ${v ? row('vin', `VIN, ${esc(v.name)}`, v.vin) + row('plate', `License plate, ${esc(v.name)}`, v.plate) + row('policy', `Insurance policy, ${esc(v.name)}`, v.policy) : ''}
-      ${row('license', "Driver's license", hideMost(license), `<button type="button" class="text-button" data-act="license" aria-label="Edit driver's license">Edit</button>`)}</section>
+      ${row('license', "Driver's license", hideMost(license), `<button type="button" class="text-button" data-act="license" aria-label="Edit driver's license">Edit</button>`)}`}</div>
+      <div class="section-action"><button type="button" class="plain" data-act="numbers" aria-expanded="${state.showNumbers}" aria-controls="numbers">${state.showNumbers ? 'Hide' : 'Show'} quick copy</button></div></section>
     <section><h2>Vehicles</h2>
       ${state.vehicles.map(v => `<div class="vehicle"><label><input type="radio" name="vehicle" value="${esc(v.id)}" ${v.id === state.vehicleId ? 'checked' : ''}>
         <span><b>${esc(v.name)}</b><small>${esc([v.year, v.make, v.model].filter(Boolean).join(' '))}</small></span></label>
@@ -325,7 +429,7 @@ function renderSettings() {
     <section><h2>Appearance</h2><div class="themes" role="radiogroup" aria-label="Appearance">
       ${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<label><input type="radio" name="theme" value="${v}" ${theme === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></section>
     <section><h2>Backup</h2>
-      <p>Your records and receipts are stored only on this device. Save a backup now and then, and use it to move everything to another phone or computer.</p>
+      <p>Your records and photos are stored only on this device. Save a backup now and then, and use it to move everything to another phone or computer.</p>
       <p>Backup files aren't locked. They include your VINs, plates and policy numbers, so keep them somewhere private.</p>
       <label class="check"><input type="checkbox" id="backupLicense"> <span>Include my driver's license number</span></label>
       <p>Last backup: ${last ? longDate(isoOf(new Date(last))) : 'never'}</p>
@@ -337,15 +441,16 @@ function renderSettings() {
 /* ---------- Toast ---------- */
 
 let toastTimer;
-function toast(text, undo) {
+function toast(text, action, label = 'Undo') {
   $('toastText').textContent = text;
-  $('toastUndo').hidden = !undo;
-  $('toastUndo').onclick = undo ? () => { $('toast').hidden = true; undo(); } : null;
+  $('toastAction').hidden = !action;
+  $('toastAction').textContent = label;
+  $('toastAction').onclick = action ? () => { $('toast').hidden = true; action(); } : null;
   // An open form covers the page, so the message has to sit inside it.
   (document.querySelector('dialog[open]') || document.body).append($('toast'));
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, undo ? 9000 : 4000);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, action ? 9000 : 4000);
 }
 
 /* ---------- Forms ---------- */
@@ -356,7 +461,7 @@ const showError = (form, name, text) => {
   return text;
 };
 const clearErrors = form => form.querySelectorAll('.error').forEach(e => { e.textContent = ''; });
-const snapshot = form => JSON.stringify([...form.elements].filter(e => e.name).map(e => e.type === 'checkbox' ? e.checked : e.value)) + (form.id === 'serviceForm' ? draftPhotos.map(p => p.id).join() : '');
+const snapshot = form => JSON.stringify([...form.elements].filter(e => e.name).map(e => e.type === 'checkbox' ? e.checked : e.value)) + (form.querySelector('.photos') ? draftPhotos.map(p => p.id).join() : '');
 
 function openForm(dialogId, title, editing) {
   const dialog = $(dialogId), form = dialog.querySelector('form');
@@ -411,24 +516,24 @@ let editing = null, draftPhotos = [];
 const COMMON = ['Oil change', 'Tire rotation', 'New tires', 'Wheel alignment', 'Brake pads', 'Brake fluid', 'Battery', 'Engine air filter', 'Cabin air filter', 'Wiper blades', 'Coolant flush', 'Transmission fluid', 'Spark plugs', 'Inspection'];
 const options = names => { const seen = new Map(); names.filter(Boolean).forEach(n => { if (!seen.has(n.toLowerCase())) seen.set(n.toLowerCase(), n); }); return [...seen.values()].map(n => `<option value="${esc(n)}">`).join(''); };
 
-function openService(s) {
+function editService(s) {
   editing = s || null;
   draftPhotos = (s?.photos || []).map(p => ({ ...p }));
   $('serviceNames').innerHTML = options([...state.services.map(x => x.service), ...COMMON]);
   $('placeNames').innerHTML = options(state.services.map(x => x.place));
   fill($('serviceForm'), { service: s?.service, date: s?.date, odo: s?.odo, place: s?.place, cost: s?.cost != null ? s.cost.toFixed(2) : '', notes: s?.notes });
-  renderDraftPhotos();
+  renderDraftPhotos($('serviceForm'));
   openForm('serviceDialog', s ? 'Edit service' : 'Add service', !!s);
 }
-function renderDraftPhotos() {
-  $('formPhotos').innerHTML = draftPhotos.map((p, i) => `<div class="photo"><button type="button" class="thumb" data-draft="${i}" aria-label="View receipt ${i + 1}"><img src="${esc(p.thumb)}" alt=""></button>
-    <button type="button" class="remove" data-remove="${i}" aria-label="Remove receipt ${i + 1}">Remove</button></div>`).join('');
+function renderDraftPhotos(form) {
+  form.querySelector('.photos').innerHTML = draftPhotos.map((p, i) => `<div class="photo"><button type="button" class="thumb" data-draft="${i}" aria-label="View photo ${i + 1}"><img src="${esc(p.thumb)}" alt=""></button>
+    <button type="button" class="remove" data-remove="${i}" aria-label="Remove photo ${i + 1}">Remove</button></div>`).join('');
 }
-$('formPhotos').addEventListener('click', e => {
+document.querySelectorAll('.photos').forEach(box => box.addEventListener('click', e => {
   const b = e.target.closest('button');
-  if (b?.dataset.remove) { draftPhotos.splice(+b.dataset.remove, 1); renderDraftPhotos(); }
+  if (b?.dataset.remove) { draftPhotos.splice(+b.dataset.remove, 1); renderDraftPhotos(box.closest('form')); }
   else if (b?.dataset.draft) openViewer(draftPhotos, +b.dataset.draft);
-});
+}));
 $('dateToday').onclick = () => { $('serviceDate').value = today(); };
 $('dateClear').onclick = () => { $('serviceDate').value = ''; };
 
@@ -445,7 +550,7 @@ $('serviceForm').addEventListener('submit', async e => {
   if (!name) bad = showError(form, 'service', 'Enter what was done.') && f.service;
   if (bad) return bad.focus();
   const old = editing;
-  const record = { id: old?.id || newId(), vehicleId: old?.vehicleId || state.vehicleId, createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(),
+  const record = { ...old, id: old?.id || newId(), vehicleId: old?.vehicleId || state.vehicleId, createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(),
     service: name, date: f.date.value, odo, place: f.place.value.trim(), cost, notes: f.notes.value.trim(), photos: draftPhotos.map(({ id, thumb }) => ({ id, thumb })) };
   form.dataset.busy = 1;
   const ok = await commit(store => {
@@ -454,18 +559,19 @@ $('serviceForm').addEventListener('submit', async e => {
     store('services').put(record);
   });
   delete form.dataset.busy;
-  if (ok) { $('serviceDialog').close(); toast('Service saved'); }
+  if (ok) { $('serviceDialog').close(); old ? toast('Service saved') : toast('Service saved', () => openProject(record.id), 'Open'); }
 });
 $('serviceForm').querySelector('[data-delete]').onclick = async () => {
-  const s = editing, photos = (await Promise.all((s.photos || []).map(p => read('photos', 'get', p.id)))).filter(Boolean);
+  const s = editing, photos = (await Promise.all(allPhotos(s).map(p => read('photos', 'get', p.id)))).filter(Boolean);
   $('serviceDialog').close();
+  if (state.openId) { state.openId = null; history.back(); }
   commit(store => { store('services').delete(s.id); photos.forEach(p => store('photos').delete(p.id)); }, 'Service deleted',
     () => commit(store => { photos.forEach(p => store('photos').put(p)); store('services').put(s); }, 'Service restored'));
 };
 
 /* ---------- Photos ---------- */
 
-/* Shrinks a photo so receipts stay readable without filling the phone. */
+/* Shrinks a photo so small print stays readable without filling the phone. */
 async function preparePhoto(source) {
   let img = source, url;
   if (source instanceof Blob) {
@@ -484,45 +590,119 @@ async function preparePhoto(source) {
     return c;
   };
   const blob = await new Promise(r => draw(2000).toBlob(r, 'image/jpeg', .82));
-  const thumb = draw(220).toDataURL('image/jpeg', .7);
+  const thumb = draw(320).toDataURL('image/jpeg', .7);
   if (url) URL.revokeObjectURL(url);
   if (!blob) throw new Error('unreadable');
   return { id: newId(), thumb, data: await blob.arrayBuffer() };
 }
-async function addPhotos(files) {
-  showError($('serviceForm'), 'photos', '');
+/* Photos can go into an open form, or straight onto an open service. */
+const photoRoot = el => el.closest('form') || el.closest('#projectPhotos');
+async function keepPhotos(root, prepared) {
+  if (!prepared.length) return;
+  if (root.tagName === 'FORM') { draftPhotos.push(...prepared); return renderDraftPhotos(root); }
+  const s = state.services.find(x => x.id === root.dataset.id);
+  if (!s) return;
+  (s.photos ||= []).push(...prepared.map(({ id, thumb }) => ({ id, thumb })));
+  if (await saveService(s, store => prepared.forEach(p => store('photos').put({ id: p.id, type: 'image/jpeg', data: p.data }))) && openService() === s) {
+    root.querySelector('.shots')?.remove();
+    root.querySelector('h2').insertAdjacentHTML('afterend', thumbs(s, s.photos));
+  }
+}
+async function addPhotos(root, files) {
+  showError(root, 'photos', '');
   let failed = 0;
   for (const file of files) {
-    try { draftPhotos.push(await preparePhoto(file)); } catch { failed++; }
-    renderDraftPhotos();
+    try { await keepPhotos(root, [await preparePhoto(file)]); } catch { failed++; }
   }
-  if (failed) showError($('serviceForm'), 'photos', `${failed === 1 ? 'One photo' : failed + ' photos'} couldn't be opened here. Save it as a JPG and choose it again.`);
+  if (failed) showError(root, 'photos', `${failed === 1 ? 'One photo' : failed + ' photos'} couldn't be opened here. Save it as a JPG and choose it again.`);
 }
-for (const id of ['cameraInput', 'photoInput']) $(id).addEventListener('change', async e => { const files = [...e.target.files]; e.target.value = ''; await addPhotos(files); });
-$('choosePhoto').onclick = () => $('photoInput').click();
+document.addEventListener('change', e => {
+  if (!e.target.matches('[data-camera], [data-library]')) return;
+  const files = [...e.target.files];
+  e.target.value = '';
+  addPhotos(photoRoot(e.target), files);
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-take], [data-choose]');
+  if (!b) return;
+  const root = photoRoot(b);
+  if ('take' in b.dataset) takePhoto(root); else root.querySelector('[data-library]').click();
+});
 
-let stream;
-$('takePhoto').onclick = async () => {
+let stream, webcamRoot, webcamShots = 0;
+async function takePhoto(root) {
   // Phones and tablets open their own camera. Computers use the webcam.
-  if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia) return $('cameraInput').click();
-  showError($('serviceForm'), 'photos', '');
+  if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia) return root.querySelector('[data-camera]').click();
+  showError(root, 'photos', '');
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 } } });
   } catch {
-    showError($('serviceForm'), 'photos', "The camera couldn't be opened. Allow it for this site in your browser, or choose a photo instead.");
+    showError(root, 'photos', "The camera couldn't be opened. Allow it for this site in your browser, or choose a photo instead.");
     return;
   }
+  webcamRoot = root; webcamShots = 0;
+  $('webcamCount').textContent = '';
   $('webcamVideo').srcObject = stream;
   $('webcam').showModal();
-};
+}
 $('webcam').addEventListener('close', () => { stream?.getTracks().forEach(t => t.stop()); stream = null; $('webcamVideo').srcObject = null; });
-$('webcamCancel').onclick = () => $('webcam').close();
+$('webcamDone').onclick = () => $('webcam').close();
 $('webcamSnap').onclick = async () => {
   const video = $('webcamVideo');
   if (!video.videoWidth) return;
-  draftPhotos.push(await preparePhoto(video));
-  $('webcam').close();
-  renderDraftPhotos();
+  await keepPhotos(webcamRoot, [await preparePhoto(video)]);
+  webcamShots++;
+  $('webcamCount').textContent = `${webcamShots} ${webcamShots === 1 ? 'photo' : 'photos'} added`;
+};
+
+/* ---------- Disassembly steps ---------- */
+
+let editingStep = null;
+function openStep(step) {
+  editing = editingStep = step || null;
+  draftPhotos = (step?.photos || []).map(p => ({ ...p }));
+  const s = openService(), number = step ? s.steps.indexOf(step) + 1 : (s.steps?.length || 0) + 1;
+  fill($('stepForm'), { note: step?.note });
+  $('stepDialog').querySelector('form').dataset.service = s.id;
+  renderDraftPhotos($('stepForm'));
+  openForm('stepDialog', `Step ${number}`, !!step);
+  if (!step) { $('stepTitle').focus(); takePhoto($('stepForm')); } // straight to the camera
+}
+$('stepForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.target, note = form.elements.note.value.trim();
+  if (form.dataset.busy) return;
+  clearErrors(form);
+  if (!draftPhotos.length && !note) return showError(form, 'photos', 'Add a photo or write a note first.');
+  const s = state.services.find(x => x.id === form.dataset.service), old = editingStep, drafts = draftPhotos;
+  const step = { id: old?.id || newId(), createdAt: old?.createdAt || Date.now(), note, photos: drafts.map(({ id, thumb }) => ({ id, thumb })) };
+  const gone = (old?.photos || []).filter(p => !drafts.some(d => d.id === p.id));
+  form.dataset.busy = 1;
+  s.steps = old ? s.steps.map(t => t.id === old.id ? step : t) : [...(s.steps || []), step];
+  const ok = await saveService(s, store => {
+    drafts.filter(p => p.data).forEach(p => store('photos').put({ id: p.id, type: 'image/jpeg', data: p.data }));
+    gone.forEach(p => store('photos').delete(p.id));
+  });
+  delete form.dataset.busy;
+  if (!ok) return;
+  $('stepDialog').close();
+  render();
+  if (!old) main.querySelector('[data-act="add-step"]').scrollIntoView({ block: 'center' });
+  toast('Step saved');
+});
+$('stepForm').querySelector('[data-delete]').onclick = async () => {
+  const id = $('stepForm').dataset.service, s = state.services.find(x => x.id === id), step = editingStep, at = s.steps.indexOf(step);
+  const photos = (await Promise.all(step.photos.map(p => read('photos', 'get', p.id)))).filter(Boolean);
+  $('stepDialog').close();
+  s.steps.splice(at, 1);
+  if (!await saveService(s, store => photos.forEach(p => store('photos').delete(p.id)))) return;
+  render();
+  toast('Step deleted', async () => {
+    const now = state.services.find(x => x.id === id);
+    if (!now) return;
+    (now.steps ||= []).splice(at, 0, step);
+    if (await saveService(now, store => photos.forEach(p => store('photos').put(p)))) { render(); toast('Step restored'); }
+  });
 };
 
 let viewing = { list: [], at: 0, url: null };
@@ -659,7 +839,7 @@ $('vehicleForm').querySelector('[data-delete]').onclick = async () => {
   await commit(store => {
     store('vehicles').delete(v.id);
     fuel.forEach(f => store('fuel').delete(f.id));
-    services.forEach(s => { store('services').delete(s.id); (s.photos || []).forEach(p => store('photos').delete(p.id)); });
+    services.forEach(s => { store('services').delete(s.id); allPhotos(s).forEach(p => store('photos').delete(p.id)); });
   }, 'Vehicle deleted');
   pref.set('vehicle', state.vehicleId || '');
 };
@@ -739,7 +919,7 @@ async function importBackup(file) {
   let photos;
   try { photos = b.photos.map(p => ({ id: p.id, type: 'image/jpeg', data: fromBase64(p.data) })); } catch { return toast('That backup is damaged, so nothing was changed.'); }
   const add = { vehicles: newer(b.vehicles, state.vehicles), services: newer(b.services, state.services), fuel: newer(b.fuel, state.fuel) };
-  const wanted = new Set(add.services.flatMap(s => (s.photos || []).map(p => p.id)));
+  const wanted = new Set(add.services.flatMap(s => allPhotos(s).map(p => p.id)));
   const n = add.vehicles.length + add.services.length + add.fuel.length;
   if (typeof b.license === 'string' && b.license && !pref.get('license')) pref.set('license', b.license); // never replaces one already here
   if (await commit(store => {
@@ -754,7 +934,11 @@ const actions = {
   'add-vehicle': () => openVehicle(),
   'edit-vehicle': () => openVehicle(vehicle()),
   license: openLicense,
-  'add-service': () => openService(),
+  numbers() { state.showNumbers = !state.showNumbers; renderSettings(); main.querySelector('[data-act=numbers]').focus({ preventScroll: true }); },
+  'add-service': () => editService(),
+  'edit-service': () => editService(openService()),
+  'add-step': () => openStep(),
+  back: () => history.back(),
   'add-fuel': () => openFuel(),
   order() { state.order = state.order === 'newest' ? 'oldest' : 'newest'; pref.set('order', state.order); renderServiceList(); },
   export: () => exportBackup().catch(() => toast("The backup couldn't be made. Try again.")),
@@ -766,8 +950,10 @@ main.addEventListener('click', e => {
   const d = b.dataset;
   if (d.act) actions[d.act]();
   else if (d.copy) copyNumber(b);
-  else if (d.service) openService(state.services.find(s => s.id === d.service));
-  else if (d.photo) openViewer(state.services.find(s => s.id === d.of).photos, +d.photo);
+  else if (d.open) openProject(d.open);
+  else if (d.photo) { const s = state.services.find(x => x.id === d.of); openViewer(d.step ? s.steps.find(t => t.id === d.step).photos : s.photos, +d.photo); }
+  else if (d.editStep) openStep(openService().steps.find(t => t.id === d.editStep));
+  else if (d.drop) dropCheck(d.drop);
   else if (d.fuel) openFuel(state.fuel.find(f => f.id === d.fuel));
   else if (d.vehicle) openVehicle(state.vehicles.find(v => v.id === d.vehicle));
   else if (b.id === 'searchToggle') toggleSearch();
@@ -786,11 +972,13 @@ function toggleSearch() {
 main.addEventListener('input', e => { if (e.target.id === 'searchInput') { state.query = e.target.value; renderServiceList(); } });
 main.addEventListener('keydown', e => { if (e.target.id === 'searchInput') { if (e.key === 'Escape') toggleSearch(); if (e.key === 'Enter') e.target.blur(); } });
 main.addEventListener('change', e => {
+  if (e.target.dataset.check) { const s = openService(); s.checklist.find(c => c.id === e.target.dataset.check).done = e.target.checked; countChecks(s); saveService(s); }
   if (e.target.name === 'vehicle') { state.vehicleId = e.target.value; pref.set('vehicle', state.vehicleId); state.query = ''; state.searchOpen = false; render(); main.querySelector('[name=vehicle]:checked').focus({ preventScroll: true }); }
   if (e.target.name === 'theme') { pref.set('theme', e.target.value); applyTheme(); }
   if (e.target.id === 'importInput') { const file = e.target.files[0]; e.target.value = ''; if (file) importBackup(file); }
 });
-function go(tab) { state.tab = tab; pref.set('tab', tab); render(); scrollTo(0, 0); }
+function go(tab) { state.openId = null; state.showNumbers = false; // the numbers start hidden every time
+  state.tab = tab; pref.set('tab', tab); render(); scrollTo(0, 0); }
 document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.tab); });
 $('carButton').onclick = () => state.vehicles.length ? go('settings') : openVehicle();
 

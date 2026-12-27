@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-build="4">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -80,21 +80,48 @@
       <textarea name="notes" rows="3" autocapitalize="sentences"></textarea>
     </label>
     <div class="field">
-      <span class="label">Receipts</span>
-      <div class="photos" id="formPhotos"></div>
+      <span class="label">Photos</span>
+      <div class="photos"></div>
       <div class="mini">
-        <button type="button" id="takePhoto">Take photo</button>
-        <button type="button" id="choosePhoto">Choose photos</button>
+        <button type="button" data-take>Take photo</button>
+        <button type="button" data-choose>Choose photos</button>
       </div>
       <p class="error" data-error="photos"></p>
-      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
-      <input type="file" id="photoInput" accept="image/*" multiple hidden>
+      <input type="file" data-camera accept="image/*" capture="environment" hidden>
+      <input type="file" data-library accept="image/*" multiple hidden>
     </div>
     <button type="button" class="danger" data-delete hidden>Delete</button>
     <footer>
       <span class="gap"></span>
       <button type="button" class="plain" data-cancel>Cancel</button>
       <button type="submit" class="primary">Save service</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Disassembly step form -->
+<dialog id="stepDialog" aria-labelledby="stepTitle">
+  <form id="stepForm" class="sheet" novalidate>
+    <h2 id="stepTitle" tabindex="-1">Add step</h2>
+    <div class="field">
+      <span class="label">Photos</span>
+      <div class="photos"></div>
+      <div class="mini">
+        <button type="button" data-take>Take photo</button>
+        <button type="button" data-choose>Choose photos</button>
+      </div>
+      <p class="error" data-error="photos"></p>
+      <input type="file" data-camera accept="image/*" capture="environment" hidden>
+      <input type="file" data-library accept="image/*" multiple hidden>
+    </div>
+    <label>Note
+      <textarea name="note" rows="4" autocapitalize="sentences" placeholder="Bolt sizes, which way it faces, where you put the parts"></textarea>
+    </label>
+    <button type="button" class="danger" data-delete hidden>Delete step</button>
+    <footer>
+      <span class="gap"></span>
+      <button type="button" class="plain" data-cancel>Cancel</button>
+      <button type="submit" class="primary">Save step</button>
     </footer>
   </form>
 </dialog>
@@ -189,8 +216,8 @@
   </form>
 </dialog>
 
-<!-- Receipt viewer -->
-<dialog id="viewer" class="viewer" aria-label="Receipt photo">
+<!-- Photo viewer -->
+<dialog id="viewer" class="viewer" aria-label="Photo">
   <div class="viewer-bar">
     <button type="button" id="viewerPrev">Previous</button>
     <span id="viewerCount"></span>
@@ -198,14 +225,15 @@
     <span class="gap"></span>
     <button type="button" id="viewerClose">Close</button>
   </div>
-  <div class="viewer-stage"><img id="viewerImg" alt="Receipt"></div>
+  <div class="viewer-stage"><img id="viewerImg" alt=""></div>
 </dialog>
 
 <!-- Webcam, for computers -->
 <dialog id="webcam" class="viewer" aria-label="Take a photo">
   <div class="viewer-stage"><video id="webcamVideo" autoplay playsinline muted></video></div>
   <div class="viewer-bar">
-    <button type="button" id="webcamCancel">Cancel</button>
+    <button type="button" id="webcamDone">Done</button>
+    <span id="webcamCount" aria-live="polite"></span>
     <span class="gap"></span>
     <button type="button" id="webcamSnap">Take photo</button>
   </div>
@@ -214,7 +242,7 @@
 <datalist id="serviceNames"></datalist>
 <datalist id="placeNames"></datalist>
 
-<div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastUndo" hidden>Undo</button></div>
+<div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
 
 <script src="app.js"></script>
 </body>
