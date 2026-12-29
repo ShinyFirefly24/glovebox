@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-build="4">
+<html lang="en" data-build="6">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -28,7 +28,10 @@
         <span class="car-name" id="carName">Glovebox</span>
         <span class="car-sub" id="carSub"></span>
       </button>
-      <div class="odo" id="odo" role="img" aria-label="Odometer"></div>
+      <div class="next-oil" id="nextOil" role="img" hidden>
+        <div class="odo" id="odo"></div>
+        <span>Next oil change</span>
+      </div>
     </div>
   </header>
 
@@ -155,6 +158,10 @@
       <input name="date" type="date">
     </label>
     <p class="error" data-error="date"></p>
+    <div class="field additives">
+      <div id="additiveRows"></div>
+      <button type="button" class="text-button" id="addAdditive">+ Additives</button>
+    </div>
     <label class="check"><input type="checkbox" name="full" checked> <span>Filled the tank</span></label>
     <label class="check"><input type="checkbox" name="missed"> <span>I missed logging a fill-up before this one</span></label>
     <button type="button" class="danger" data-delete hidden>Delete</button>
@@ -241,6 +248,7 @@
 
 <datalist id="serviceNames"></datalist>
 <datalist id="placeNames"></datalist>
+<datalist id="additiveNames"></datalist>
 
 <div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
 

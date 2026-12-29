@@ -10,7 +10,7 @@ const main = $('main');
 
 /* The page, styles and code have to be from the same update. If they aren't, say so
    instead of leaving buttons that do nothing. Raise all three numbers together. */
-const BUILD = '4';
+const BUILD = '6';
 if (document.documentElement.dataset.build !== BUILD || getComputedStyle(document.documentElement).getPropertyValue('--build').trim() !== BUILD) {
   main.innerHTML = `<div class="empty"><h2>This update is only partly here</h2><p>Close the app and open it again in a couple of minutes. If you still see this, upload index.html, styles.css and app.js to GitHub together. Your records are safe.</p></div>`;
   return;
@@ -188,15 +188,48 @@ function renderHeader() {
   const v = vehicle();
   $('carName').textContent = v ? v.name : 'Glovebox';
   $('carSub').textContent = v ? [v.year, v.make, v.model].filter(Boolean).join(' ') : '';
-  const readings = [...mine(state.services), ...mine(state.fuel)].map(x => x.odo).filter(n => n != null);
-  const top = readings.length ? Math.max(...readings) : null;
+  $('nextOil').hidden = !v;
+  const next = v && nextOil(v).at;
+  $('nextOil').setAttribute('aria-label', next ? `Next oil change at ${miles(next)} miles` : 'Next oil change, not set');
+  const digits = next ? String(Math.round(next)).padStart(6, '0') : '      ';
   const odo = $('odo');
-  odo.hidden = !v;
-  odo.setAttribute('aria-label', top == null ? 'No odometer reading yet' : `Odometer, ${miles(top)} miles`);
-  const digits = String(Math.round(top ?? 0)).padStart(6, '0');
-  if (odo.children.length !== digits.length) odo.innerHTML = [...digits].map(() => '<div class="drum"><span>0\n1\n2\n3\n4\n5\n6\n7\n8\n9</span></div>').join('');
-  void odo.offsetWidth; // lets new drums roll from zero
-  [...digits].forEach((d, i) => { odo.children[i].firstChild.style.transform = `translateY(-${d * 10}%)`; });
+  if (odo.children.length !== digits.length) odo.innerHTML = [...digits].map(() => '<div class="drum"><span>\u00a0\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9</span></div>').join('');
+  void odo.offsetWidth; // lets new drums roll into place
+  [...digits].forEach((d, i) => { odo.children[i].firstChild.style.transform = `translateY(${d === ' ' ? 0 : -(+d + 1) * 100 / 11}%)`; });
+}
+
+/* ---------- Next oil change ---------- */
+
+/* An engine oil change goes by its name, spelling slips included. */
+function isOilChange(s) {
+  if (s.fuelId) return false; // an additive
+  const words = wordsOf(s.service), has = q => words.some(w => wordMatches(q, w));
+  return serviceMatches({ service: s.service }, 'oil change') && !['transmission', 'differential', 'gearbox', 'transfer'].some(has);
+}
+/* The odometer you entered at the last oil change, plus the interval set for that vehicle. */
+function nextOil(v) {
+  const changes = state.services.filter(s => s.vehicleId === v.id && isOilChange(s));
+  const last = changes.filter(s => s.odo != null).sort((a, b) => b.odo - a.odo)[0];
+  // A later oil change with no odometer means the older reading is out of date.
+  const unread = changes.some(s => s.odo == null && s.date && (!last || s.date > placeInTime(last)));
+  return { any: changes.length > 0, unread, last: unread ? null : last?.odo ?? null, at: v.oilInterval && last && !unread ? last.odo + v.oilInterval : null };
+}
+function oilNote(v) {
+  const o = nextOil(v);
+  if (o.at) return `Last at ${miles(o.last)}, next at ${miles(o.at)}`;
+  if (!o.any) return 'No oil change logged yet';
+  if (o.last == null) return 'Your last oil change has no odometer reading';
+  return `Last at ${miles(o.last)}. Enter an interval to see the next one.`;
+}
+async function saveInterval(input) {
+  const v = state.vehicles.find(x => x.id === input.dataset.interval), n = readNumber(input.value), note = input.closest('.interval').querySelector('small');
+  if (Number.isNaN(n)) { note.textContent = 'Enter the miles as a number, like 5000.'; return; }
+  const before = v.oilInterval;
+  v.oilInterval = n || null; v.updatedAt = Date.now();
+  input.value = v.oilInterval ?? '';
+  try { await change(store => store('vehicles').put(v)); } catch { v.oilInterval = before; note.textContent = 'Not saved. The browser blocked storage.'; return; }
+  note.textContent = oilNote(v);
+  renderHeader();
 }
 
 /* ---------- Screens ---------- */
@@ -246,7 +279,7 @@ function renderServiceList() {
     const y = placeInTime(s).slice(0, 4);
     const head = y !== year ? `<li class="year">${y}</li>` : '';
     year = y;
-    const place = [s.place && highlight(s.place, query), s.odo != null && `${miles(s.odo)} mi`].filter(Boolean).join(', ');
+    const place = [s.place && highlight(s.place, query), s.odo != null && !s.fuelId && `${miles(s.odo)} mi`].filter(Boolean).join(', '); // additives already say the mileage
     const work = [s.checklist?.length && `${s.checklist.filter(c => c.done).length} of ${s.checklist.length} checked off`,
       s.steps?.length && `${s.steps.length} disassembly ${s.steps.length === 1 ? 'step' : 'steps'}`].filter(Boolean).join(', ');
     // When the match is in a checklist or step, show the line it came from.
@@ -357,7 +390,7 @@ function renderFuel() {
   const rows = list.slice().reverse().map(f => `<li class="entry"><button type="button" class="entry-main fill-main" data-fuel="${esc(f.id)}">
       <span class="when">${shortDate(f.date)}<br>${f.date.slice(0, 4)}</span>
       <span><span class="what">${miles(f.odo)} mi</span><br>
-        <span class="more">${f.gallons} gal${f.total != null ? ` for ${money(f.total)}` : ''}${f.full ? '' : ', part fill'}</span></span>
+        <span class="more">${f.gallons} gal${f.total != null ? ` for ${money(f.total)}` : ''}${f.full ? '' : ', part fill'}${f.additives?.length ? `<br>${esc(f.additives.map(a => a.name).join(', '))}` : ''}</span></span>
       <span class="cost">${f.mpg ? `${f.mpg.toFixed(1)} mpg` : ''}</span></button></li>`).join('');
   main.innerHTML = `<div class="bar"><h1>Fuel</h1><button type="button" class="primary add" data-act="add-fuel">Add fill-up</button></div>
     ${!list.length ? `<div class="empty"><h2>No fill-ups yet</h2><p>Next time you fill the tank, enter the odometer, gallons and price. Mileage shows up from your second full tank on.</p></div>` : `
@@ -426,6 +459,8 @@ function renderSettings() {
         <button type="button" class="text-button" data-vehicle="${esc(v.id)}" aria-label="Edit ${esc(v.name)}">Edit</button></div>`).join('')}
       ${state.vehicles.length ? '' : '<p>No vehicles yet.</p>'}
       <div class="section-action"><button type="button" class="primary" data-act="add-vehicle">Add vehicle</button></div></section>
+    ${state.vehicles.length ? `<section><h2>Oil change interval</h2>
+      ${state.vehicles.map(v => `<div class="interval"><label><b>${esc(v.name)}</b><input data-interval="${esc(v.id)}" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${esc(v.oilInterval ?? '')}" aria-label="Oil change interval for ${esc(v.name)}, in miles"> miles</label><small>${oilNote(v)}</small></div>`).join('')}</section>` : ''}
     <section><h2>Appearance</h2><div class="themes" role="radiogroup" aria-label="Appearance">
       ${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<label><input type="radio" name="theme" value="${v}" ${theme === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></section>
     <section><h2>Backup</h2>
@@ -519,7 +554,7 @@ const options = names => { const seen = new Map(); names.filter(Boolean).forEach
 function editService(s) {
   editing = s || null;
   draftPhotos = (s?.photos || []).map(p => ({ ...p }));
-  $('serviceNames').innerHTML = options([...state.services.map(x => x.service), ...COMMON]);
+  $('serviceNames').innerHTML = options([...state.services.filter(x => !x.fuelId).map(x => x.service), ...COMMON]);
   $('placeNames').innerHTML = options(state.services.map(x => x.place));
   fill($('serviceForm'), { service: s?.service, date: s?.date, odo: s?.odo, place: s?.place, cost: s?.cost != null ? s.cost.toFixed(2) : '', notes: s?.notes });
   renderDraftPhotos($('serviceForm'));
@@ -559,7 +594,7 @@ $('serviceForm').addEventListener('submit', async e => {
     store('services').put(record);
   });
   delete form.dataset.busy;
-  if (ok) { $('serviceDialog').close(); old ? toast('Service saved') : toast('Service saved', () => openProject(record.id), 'Open'); }
+  if (ok) { $('serviceDialog').close(); old ? toast('Service saved') : toast(isOilChange(record) && odo == null ? 'Saved. Add the odometer to set your next oil change' : 'Service saved', () => openProject(record.id), 'Open'); }
 });
 $('serviceForm').querySelector('[data-delete]').onclick = async () => {
   const s = editing, photos = (await Promise.all(allPhotos(s).map(p => read('photos', 'get', p.id)))).filter(Boolean);
@@ -730,11 +765,51 @@ $('viewerImg').onclick = e => e.target.classList.toggle('zoomed');
 let priceSource = 'ppg';
 function openFuel(f) {
   editing = f || null;
+  $('additiveNames').innerHTML = options(state.fuel.flatMap(x => (x.additives || []).map(a => a.name)));
+  $('additiveRows').innerHTML = '';
+  (f?.additives || []).forEach(addAdditiveRow);
+  labelAdditives();
   priceSource = f?.total != null ? 'total' : 'ppg';
   fill($('fuelForm'), { odo: f?.odo, gallons: f?.gallons, ppg: f?.ppg != null ? +f.ppg.toFixed(3) : '', total: f?.total != null ? f.total.toFixed(2) : '', date: f?.date || today(), full: f ? f.full : true, missed: f?.missed });
   openForm('fuelDialog', f ? 'Edit fill-up' : 'Add fill-up', !!f);
   previewFuel();
 }
+/* ---------- Additives ---------- */
+
+function addAdditiveRow(a) {
+  $('additiveRows').insertAdjacentHTML('beforeend', `<div class="additive"><input name="additive" list="additiveNames" data-id="${esc(a?.id || newId())}" value="${esc(a?.name)}" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" aria-label="Additive" placeholder="Name of additive">
+    <button type="button" class="drop" aria-label="Remove additive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`);
+  return $('additiveRows').lastElementChild.querySelector('input');
+}
+const labelAdditives = () => { $('addAdditive').textContent = $('additiveRows').children.length ? '+ Add another' : '+ Additives'; };
+$('addAdditive').onclick = () => { addAdditiveRow().focus(); labelAdditives(); };
+$('additiveRows').addEventListener('click', e => {
+  if (!e.target.closest('.drop')) return;
+  e.target.closest('.additive').remove();
+  labelAdditives();
+  $('addAdditive').focus();
+});
+$('additiveRows').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.target.blur(); } });
+
+/* Each additive has its own entry in the service list, kept in step with the fill-up.
+   Anything you retyped on that entry yourself is left as you wrote it. */
+const additiveTitle = (name, odo) => `${name} added at ${miles(odo)} miles`;
+const additiveServices = fill => state.services.filter(s => s.fuelId === fill.id);
+function syncAdditives(store, fill, old) {
+  const had = new Map((old?.additives || []).map(a => [a.id, a])), linked = new Map(additiveServices(fill).map(s => [s.additiveId, s]));
+  for (const a of fill.additives) {
+    const before = had.get(a.id), s = linked.get(a.id), title = additiveTitle(a.name, fill.odo);
+    if (!before) store('services').put({ id: newId(), vehicleId: fill.vehicleId, createdAt: Date.now(), updatedAt: Date.now(), fuelId: fill.id, additiveId: a.id,
+      service: title, date: fill.date, odo: fill.odo, place: '', cost: null, notes: '', photos: [] });
+    else if (s) store('services').put({ ...s, updatedAt: Date.now(),
+      service: s.service === additiveTitle(before.name, old.odo) ? title : s.service, date: s.date === old.date ? fill.date : s.date, odo: s.odo === old.odo ? fill.odo : s.odo });
+  }
+  for (const [id, s] of linked) if (had.has(id) && !fill.additives.some(a => a.id === id)) {
+    store('services').delete(s.id);
+    allPhotos(s).forEach(p => store('photos').delete(p.id));
+  }
+}
+
 $('fuelForm').addEventListener('input', e => {
   const f = e.currentTarget.elements;
   if (e.target === f.ppg || e.target === f.total) {
@@ -776,15 +851,27 @@ $('fuelForm').addEventListener('submit', async e => {
   if (bad) return bad.focus();
   const old = editing;
   form.dataset.busy = 1;
-  const ok = await commit(store => store('fuel').put({ id: old?.id || newId(), vehicleId: old?.vehicleId || state.vehicleId, createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(),
-    ...n, date: f.date.value, full: f.full.checked, missed: f.missed.checked }));
+  const additives = [...$('additiveRows').querySelectorAll('input')].map(x => ({ id: x.dataset.id, name: x.value.trim() })).filter(a => a.name);
+  const record = { id: old?.id || newId(), vehicleId: old?.vehicleId || state.vehicleId, createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(),
+    ...n, date: f.date.value, full: f.full.checked, missed: f.missed.checked, additives };
+  const added = additives.filter(a => !old?.additives?.some(b => b.id === a.id)).length;
+  const ok = await commit(store => { store('fuel').put(record); syncAdditives(store, record, old); });
   delete form.dataset.busy;
-  if (ok) { $('fuelDialog').close(); toast('Fill-up saved'); }
+  if (ok) { $('fuelDialog').close(); toast(added ? `Fill-up saved, ${added === 1 ? 'additive' : 'additives'} added to Service` : 'Fill-up saved'); }
 });
-$('fuelForm').querySelector('[data-delete]').onclick = () => {
-  const f = editing;
+$('fuelForm').querySelector('[data-delete]').onclick = async () => {
+  const f = editing, linked = additiveServices(f);
+  const photos = (await Promise.all(linked.flatMap(allPhotos).map(p => read('photos', 'get', p.id)))).filter(Boolean);
   $('fuelDialog').close();
-  commit(store => store('fuel').delete(f.id), 'Fill-up deleted', () => commit(store => store('fuel').put(f), 'Fill-up restored'));
+  commit(store => {
+    store('fuel').delete(f.id);
+    linked.forEach(s => store('services').delete(s.id));
+    photos.forEach(p => store('photos').delete(p.id));
+  }, linked.length ? 'Fill-up and its additives deleted' : 'Fill-up deleted', () => commit(store => {
+    photos.forEach(p => store('photos').put(p));
+    linked.forEach(s => store('services').put(s));
+    store('fuel').put(f);
+  }, 'Fill-up restored'));
 };
 
 /* ---------- Vehicle form ---------- */
@@ -818,7 +905,7 @@ $('vehicleForm').addEventListener('submit', async e => {
   const [year, make, model] = ['year', 'make', 'model'].map(k => f[k].value.trim());
   const name = f.name.value.trim() || [make, model].filter(Boolean).join(' ');
   if (!name) { showError(form, 'name', 'Enter a name, or a make and model.'); return f.name.focus(); }
-  const old = editing, record = { id: old?.id || newId(), createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(), name, year, make, model, vin: cleanVin(f.vin.value),
+  const old = editing, record = { ...old, id: old?.id || newId(), createdAt: old?.createdAt || Date.now(), updatedAt: Date.now(), name, year, make, model, vin: cleanVin(f.vin.value),
     plate: f.plate.value.trim().toUpperCase(), policy: f.policy.value.trim() };
   const before = state.vehicleId;
   if (!old) state.vehicleId = record.id;
@@ -970,8 +1057,9 @@ function toggleSearch() {
   renderServiceList();
 }
 main.addEventListener('input', e => { if (e.target.id === 'searchInput') { state.query = e.target.value; renderServiceList(); } });
-main.addEventListener('keydown', e => { if (e.target.id === 'searchInput') { if (e.key === 'Escape') toggleSearch(); if (e.key === 'Enter') e.target.blur(); } });
+main.addEventListener('keydown', e => { if (e.target.dataset.interval && e.key === 'Enter') e.target.blur(); if (e.target.id === 'searchInput') { if (e.key === 'Escape') toggleSearch(); if (e.key === 'Enter') e.target.blur(); } });
 main.addEventListener('change', e => {
+  if (e.target.dataset.interval) saveInterval(e.target);
   if (e.target.dataset.check) { const s = openService(); s.checklist.find(c => c.id === e.target.dataset.check).done = e.target.checked; countChecks(s); saveService(s); }
   if (e.target.name === 'vehicle') { state.vehicleId = e.target.value; pref.set('vehicle', state.vehicleId); state.query = ''; state.searchOpen = false; render(); main.querySelector('[name=vehicle]:checked').focus({ preventScroll: true }); }
   if (e.target.name === 'theme') { pref.set('theme', e.target.value); applyTheme(); }
